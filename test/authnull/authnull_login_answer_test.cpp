@@ -60,6 +60,17 @@ int main() {
 		expect(!a.approved && a.refusal.empty() && !a.why.empty(), "deny: " + std::get<2>(c) + " -> " + a.why);
 	}
 
+	// A service account's secret rides the request as serviceSecret, as the PostgreSQL path sends it;
+	// nothing for a person's token, nothing when there is no secret.
+	{
+		json svc = json::parse(authnullLoginRequest("mysql", 2, 1, "app_rw", "10.0.0.5", "10.0.0.1", "shop", "svc:etl", 7, 1, "dsa_s3cret"));
+		expect(svc["serviceSecret"] == "dsa_s3cret" && svc["token"] == "svc:etl", "service secret sent: " + svc.dump());
+		json person = json::parse(authnullLoginRequest("mysql", 2, 1, "app_rw", "10.0.0.5", "10.0.0.1", "shop", "tok-1", 7, 1, "pw"));
+		expect(!person.contains("serviceSecret"), "no secret for a person's token");
+		json none = json::parse(authnullLoginRequest("mysql", 2, 1, "app_rw", "10.0.0.5", "10.0.0.1", "shop", "svc:etl", 7, 1));
+		expect(!none.contains("serviceSecret"), "no secret given, none sent");
+	}
+
 	if (failures) { std::fprintf(stderr, "%d failure(s)\n", failures); return 1; }
 	std::puts("ok");
 	return 0;

@@ -38,4 +38,30 @@ inline bool authnullTokenLoginAccepted(bool password_ok, bool auth_in_progress, 
 	return !auth_in_progress && client_session && has_token && account_exists;
 }
 
+// A MySQL service-account login ("<db role>,svc:<account>") proves itself with the account's secret,
+// which authn-service checks (authnull_login_answer.h, serviceSecret). MySQL's usual methods
+// (mysql_native_password, caching_sha2_password) send a salted hash of the password, never the
+// password, so the secret could not reach authn-service. Such a login is switched to
+// mysql_clear_password, once, before any other auth switch, as the LDAP path does for users
+// ProxySQL does not know. The client must allow the clear-text method (mysql
+// --enable-cleartext-plugin, the clear-password plugin in a driver) and should be on TLS: the
+// secret then crosses the network as typed, as a PostgreSQL client's password does.
+inline bool authnullIsServiceToken(const std::string& token) {
+	return token.size() > 4 && token.compare(0, 4, "svc:") == 0;
+}
+
+// authnullServiceNeedsClearPassword: switch this login to mysql_clear_password now.
+inline bool authnullServiceNeedsClearPassword(bool client_session, const std::string& token,
+		bool already_clear_password, int switching_auth_stage) {
+	return client_session && authnullIsServiceToken(token) && !already_clear_password && switching_auth_stage == 0;
+}
+
+// authnullServiceSecretFromClient: the secret to forward, from the client's password -- only a
+// clear-text one, only for a service login; empty otherwise. A salted hash is never a secret.
+inline std::string authnullServiceSecretFromClient(const std::string& token, bool clear_password,
+		const unsigned char* pass, size_t pass_len) {
+	if (!authnullIsServiceToken(token) || !clear_password || pass == nullptr || pass_len == 0) return "";
+	return std::string(reinterpret_cast<const char*>(pass), pass_len);
+}
+
 #endif // AUTHNULL_AUTH_H

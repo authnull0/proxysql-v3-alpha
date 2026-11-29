@@ -5952,7 +5952,11 @@ void MySQL_Session::handler___status_CONNECTING_CLIENT___STATE_SERVER_HANDSHAKE(
 										break;
 									}
 									std::string body = authnullLoginRequest("mysql", authnull_org_id, authnull_tenant_id, user,
-										connection_ip, user_ip, db_name, authnull_mfa_token, thread_session_id, (long long)time(nullptr));
+										connection_ip, user_ip, db_name, authnull_mfa_token, thread_session_id, (long long)time(nullptr),
+										authnull_service_secret);
+									// The secret is in the request now; nothing else needs it.
+									std::fill(authnull_service_secret.begin(), authnull_service_secret.end(), '\0');
+									authnull_service_secret.clear();
 									std::string url = authnull_api_url;
 									AuthnullCurlTls tls = authnullCurlTls(authnull_api_url, authnull_tls);
 									authnull_mfa_call = AuthnullMfaCall::start_cancellable([url, tls, body](const std::atomic<bool>& cancelled) {
