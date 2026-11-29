@@ -50,6 +50,20 @@ inline AuthnullBackendRoleMode authnullParseBackendRoleMode(std::string v) {
 	return AuthnullBackendRoleMode::Prefer;
 }
 
+// Which login a session's backend connections use once the login is approved: the restricted
+// role (the policy's privileges on the policy's tables, made by database-agent), the policy's own
+// role, or none (the session is refused). off never uses a restricted role; a missing one falls
+// back to the policy's role under prefer and refuses under enforce; a policy with no restricted
+// role (EXECUTE, ALL) uses its own. The PostgreSQL path applies the same rule (PgSQL_Protocol.cpp).
+enum class AuthnullBackendLogin { PolicyRole, Restricted, Refuse };
+
+inline AuthnullBackendLogin authnullChooseBackendLogin(AuthnullBackendRoleMode mode, bool policy_has_restricted_role,
+		bool restricted_role_provisioned) {
+	if (mode == AuthnullBackendRoleMode::Off || !policy_has_restricted_role) return AuthnullBackendLogin::PolicyRole;
+	if (restricted_role_provisioned) return AuthnullBackendLogin::Restricted;
+	return mode == AuthnullBackendRoleMode::Enforce ? AuthnullBackendLogin::Refuse : AuthnullBackendLogin::PolicyRole;
+}
+
 namespace authnull_backend_role_detail {
 
 inline std::string trim(const std::string& s) {

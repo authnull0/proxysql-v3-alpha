@@ -8,6 +8,7 @@
 #include "authnull_refusal.h"
 #include "authnull_session_limits.h"
 #include "authnull_recording.h"
+#include "authnull_backend_role.h"
 using json = nlohmann::json;
 #define PROXYJSON
 
@@ -665,6 +666,9 @@ std::string authnull_proxy_address;
 // authnull_tls.h.
 AuthnullTlsSettings authnull_tls;
 std::string authnull_api_url_problem;
+// What to do when a session's restricted backend user is not in mysql_users: prefer, enforce or off
+// (authnull_backend_role.h); the PostgreSQL path reads the same setting.
+std::string authnull_backend_roles = "prefer";
 #include <cstdlib>
 #include <climits>
 #include <cerrno>
@@ -721,6 +725,7 @@ void loadAuthNullConfigNow() {
     authnull_org_id = authnullEnvOrConfInt("AUTHNULL_ORG_ID", "authnull", "org_id", 0);
     authnull_tenant_id = authnullEnvOrConfInt("AUTHNULL_TENANT_ID", "authnull", "tenant_id", 0);
     authnull_api_url = authnullEnvOrConf("AUTHNULL_API_URL", "authnull", "api_url", "");
+    authnull_backend_roles = authnullEnvOrConf("AUTHNULL_BACKEND_ROLES", "authnull", "backend_roles", "prefer");
     authnull_proxy_address = authnullEnvOrConf("AUTHNULL_PROXY_ADDRESS", "authnull", "proxy_address", "");
     authnull_tls.verify = authnullParseBool(authnullEnvOrConf("AUTHNULL_TLS_VERIFY", "authnull", "tls_verify", "true"), true);
     authnull_tls.ca_file = authnullEnvOrConf("AUTHNULL_CA_FILE", "authnull", "ca_file", "");
@@ -5990,18 +5995,63 @@ void MySQL_Session::handler___status_CONNECTING_CLIENT___STATE_SERVER_HANDSHAKE(
 									mfa_deny_msg = "Access denied: User does not have access to this database";
 									break;
 								}
+								// THE RESTRICTED USER. For a policy granting table verbs, database-agent made a
+								// MySQL user holding exactly those privileges on exactly those tables and put it
+								// in mysql_users (database-agent mysqlroles.go). The session logs in to MySQL as
+								// it, so the database refuses what the policy did not grant -- including what no
+								// query-text check can see, such as a procedure that writes. It becomes the
+								// session's user: the backend login, the connection pool's match (a pooled
+								// connection of the policy's user is changed over, never shared), the frontend
+								// count and the session's privilege maps all key on it, as on PostgreSQL
+								// (PgSQL_Protocol.cpp). Rule: authnull_backend_role.h.
+								std::string map_user = user;
+								{
+									std::string role_name;
+									bool has_role = authnullBackendRoleName(answer.database, user, answer.privileges, answer.tables, role_name);
+									account_details_t rd {};
+									if (has_role) {
+										dup_account_details_t dup { true, false, false };
+										rd = GloMyAuth->lookup((char*)role_name.c_str(), USERNAME_BACKEND, dup);
+									}
+									// A hashed password ('*...') cannot log in to MySQL: as good as not provisioned.
+									bool provisioned = rd.password != nullptr && rd.password[0] != '\0' && rd.password[0] != '*';
+									switch (authnullChooseBackendLogin(authnullParseBackendRoleMode(authnull_backend_roles), has_role, provisioned)) {
+										case AuthnullBackendLogin::Restricted: {
+											MySQL_Connection_userinfo* ui = client_myds->myconn->userinfo;
+											ui->set((char*)role_name.c_str(), rd.password, NULL, NULL);
+											if (ui->sha1_pass) { free(ui->sha1_pass); ui->sha1_pass = NULL; }
+											map_user = role_name;
+											syslog(LOG_INFO, "[authnull] user '%s' db '%s' connects as restricted user %s (%s)",
+												user.c_str(), db_name.c_str(), role_name.c_str(), json(answer.privileges).dump().c_str());
+											break;
+										}
+										case AuthnullBackendLogin::Refuse:
+											syslog(LOG_ERR, "[authnull] restricted user %s for user '%s' db '%s' is not provisioned and backend_roles=enforce; refusing session",
+												role_name.c_str(), user.c_str(), db_name.c_str());
+											mfa_deny_msg = "Access denied: this policy's restricted database user is not ready yet; try again in a few minutes";
+											break;
+										case AuthnullBackendLogin::PolicyRole:
+											if (has_role && authnullParseBackendRoleMode(authnull_backend_roles) != AuthnullBackendRoleMode::Off) {
+												syslog(LOG_WARNING, "[authnull] restricted user %s for user '%s' db '%s' is not provisioned; using the policy's user (backend_roles=prefer)",
+													role_name.c_str(), user.c_str(), db_name.c_str());
+											}
+											break;
+									}
+									free_account_details(rd);
+								}
+								if (mfa_deny_msg != NULL) break;
 								// Publish the session's mapping only once it is complete.
 								std::string sid = std::to_string(thread_session_id);
-								std::string key = user + "+" + db_name + "+" + sid;
+								std::string key = map_user + "+" + db_name + "+" + sid;
 								{
 									std::lock_guard<std::mutex> maps_lock(authnull_mysql_maps_mu);
 									user_database_access[key] = {answer.database};
 									user_database_tables[key] = answer.tables;
-									user_database_privileges[user][answer.database + "+" + sid] = answer.privileges;
+									user_database_privileges[map_user][answer.database + "+" + sid] = answer.privileges;
 									usertype_masking_policies[key] = answer.masking;
 									session_to_usertype[sid] = key;
 								}
-								authnull_map_user = user;
+								authnull_map_user = map_user;
 								authnull_map_db = answer.database;
 								// The policy's session controls (authnull_session_limits.h) and whether to
 								// record the session (authnull_recording.h). Set on every login, so a reused
