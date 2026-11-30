@@ -6,6 +6,7 @@
 #include "authnull_auth.h"
 
 #include <cstdio>
+#include <string>
 
 // The session types as proxysql_structs.h orders them. The header takes the type as a template
 // parameter, so this test does not need ProxySQL's headers.
@@ -73,6 +74,16 @@ int main() {
 		expect(authnullServiceSecretFromClient("svc:etl", true, nullptr, 0).empty(), true, "no password");
 		expect(authnullServiceSecretFromClient("svc:etl", true, pw, 0).empty(), true, "empty password");
 	}
+
+	// A service account's secret or access token crosses the network as its password, so a service
+	// login must be on TLS (service_require_tls, on by default). People's logins carry a one-time
+	// token in the username and are not affected; the setting can be turned off.
+	expect(authnullServiceNeedsTLS("svc:etl", false, true), true, "service login, no TLS: refused");
+	expect(authnullServiceNeedsTLS("svc:etl", true, true), false, "service login over TLS");
+	expect(authnullServiceNeedsTLS("svc:etl", false, false), false, "requirement turned off");
+	expect(authnullServiceNeedsTLS("1b4e28ba-2fa1-11d2-883f-0016d3cca427", false, true), false, "a person's login");
+	expect(authnullServiceNeedsTLS("svc:", false, true), false, "svc: naming no account is not a service login");
+	expect(std::string(AUTHNULL_SERVICE_TLS_REFUSAL).find("TLS") != std::string::npos, true, "the refusal says TLS");
 
 	if (failures) {
 		std::fprintf(stderr, "%d failure(s)\n", failures);

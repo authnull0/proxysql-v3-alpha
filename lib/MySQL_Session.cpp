@@ -1,3 +1,4 @@
+#include "authnull_auth.h"
 #include "../deps/json/json.hpp"
 #include "authnull_query.h"
 #include "authnull_tables.h"
@@ -669,6 +670,8 @@ std::string authnull_api_url_problem;
 // What to do when a session's restricted backend user is not in mysql_users: prefer, enforce or off
 // (authnull_backend_role.h); the PostgreSQL path reads the same setting.
 std::string authnull_backend_roles = "prefer";
+// Service logins only over TLS (authnull_auth.h, authnullServiceNeedsTLS); on unless turned off.
+bool authnull_service_require_tls = true;
 #include <cstdlib>
 #include <climits>
 #include <cerrno>
@@ -726,6 +729,7 @@ void loadAuthNullConfigNow() {
     authnull_tenant_id = authnullEnvOrConfInt("AUTHNULL_TENANT_ID", "authnull", "tenant_id", 0);
     authnull_api_url = authnullEnvOrConf("AUTHNULL_API_URL", "authnull", "api_url", "");
     authnull_backend_roles = authnullEnvOrConf("AUTHNULL_BACKEND_ROLES", "authnull", "backend_roles", "prefer");
+    authnull_service_require_tls = authnullParseBool(authnullEnvOrConf("AUTHNULL_SERVICE_REQUIRE_TLS", "authnull", "service_require_tls", "true"), true);
     authnull_proxy_address = authnullEnvOrConf("AUTHNULL_PROXY_ADDRESS", "authnull", "proxy_address", "");
     authnull_tls.verify = authnullParseBool(authnullEnvOrConf("AUTHNULL_TLS_VERIFY", "authnull", "tls_verify", "true"), true);
     authnull_tls.ca_file = authnullEnvOrConf("AUTHNULL_CA_FILE", "authnull", "ca_file", "");
@@ -5954,6 +5958,14 @@ void MySQL_Session::handler___status_CONNECTING_CLIENT___STATE_SERVER_HANDSHAKE(
 									if (!authnull_api_url_problem.empty()) {
 										syslog(LOG_ERR, "[authnull] %s; login denied", authnull_api_url_problem.c_str());
 										mfa_deny_msg = "Access denied: multi-factor authentication could not be completed";
+										break;
+									}
+									// A service login's secret or token is its password: not without TLS. Its
+									// clear-text password was not even asked for (MySQL_Protocol.cpp).
+									if (authnullServiceNeedsTLS(authnull_mfa_token, client_myds->encrypted, authnull_service_require_tls)) {
+										syslog(LOG_WARNING, "[authnull] service account login for user '%s' db '%s' refused: no TLS", user.c_str(), db_name.c_str());
+										authnull_refusal = AUTHNULL_SERVICE_TLS_REFUSAL;
+										mfa_deny_msg = "Access denied";
 										break;
 									}
 									std::string body = authnullLoginRequest("mysql", authnull_org_id, authnull_tenant_id, user,
