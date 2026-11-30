@@ -20,11 +20,18 @@
 #include "../deps/json/json.hpp"
 #include "authnull_blocklist.h"
 
+// authnullAddServiceSecret: a service-account login ("<db role>,svc:<account>") proves itself with
+// the account's secret, which the client sends as its cleartext password; it goes to authn-service
+// as serviceSecret. Like the token, it is a credential: the request body is never logged.
+inline void authnullAddServiceSecret(nlohmann::json& req, const std::string& token, const char* password) {
+	if (token.compare(0, 4, "svc:") == 0 && password != nullptr && *password != '\0') req["serviceSecret"] = password;
+}
+
 // authnullLoginRequest is the request body. token is the connection token the client sent
 // ("user,token"); it is a bearer credential and is never logged.
 inline std::string authnullLoginRequest(const std::string& engine, int org_id, int tenant_id, const std::string& user,
 		const std::string& client_ip, const std::string& proxy_ip, const std::string& database, const std::string& token,
-		unsigned long long proxy_session_id, long long now_s) {
+		unsigned long long proxy_session_id, long long now_s, const std::string& service_secret = "") {
 	nlohmann::json req = {
 		{"username", user},
 		{"credentialType", "DATABASE"},
@@ -43,15 +50,10 @@ inline std::string authnullLoginRequest(const std::string& engine, int org_id, i
 		{"proxySessionId", proxy_session_id},
 		{"timestamp", now_s},
 	};
+	authnullAddServiceSecret(req, token, service_secret.c_str());
 	return req.dump();
 }
 
-// authnullAddServiceSecret: a service-account login ("<db role>,svc:<account>") proves itself with
-// the account's secret, which the client sends as its cleartext password; it goes to authn-service
-// as serviceSecret. Like the token, it is a credential: the request body is never logged.
-inline void authnullAddServiceSecret(nlohmann::json& req, const std::string& token, const char* password) {
-	if (token.compare(0, 4, "svc:") == 0 && password != nullptr && *password != '\0') req["serviceSecret"] = password;
-}
 
 struct AuthnullLoginAnswer {
 	bool approved = false;

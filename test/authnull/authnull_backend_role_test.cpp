@@ -83,6 +83,18 @@ int main() {
 	expect(authnullParseBackendRoleMode("off") == AuthnullBackendRoleMode::Off, "off");
 	expect(authnullParseBackendRoleMode("bogus") == AuthnullBackendRoleMode::Prefer, "unknown is prefer");
 
+	// Which login a session's backend connections use, on either engine. A restricted role the
+	// proxy holds is always used (off aside); a missing one falls back under prefer and refuses the
+	// session under enforce; a policy with no restricted role (EXECUTE, ALL) uses its own role.
+	using L = AuthnullBackendLogin;
+	const auto P = AuthnullBackendRoleMode::Prefer, E = AuthnullBackendRoleMode::Enforce, O = AuthnullBackendRoleMode::Off;
+	expect(authnullChooseBackendLogin(P, true, true) == L::Restricted, "prefer, provisioned: restricted");
+	expect(authnullChooseBackendLogin(E, true, true) == L::Restricted, "enforce, provisioned: restricted");
+	expect(authnullChooseBackendLogin(P, true, false) == L::PolicyRole, "prefer, not provisioned: policy role");
+	expect(authnullChooseBackendLogin(E, true, false) == L::Refuse, "enforce, not provisioned: refuse");
+	expect(authnullChooseBackendLogin(O, true, true) == L::PolicyRole, "off: policy role");
+	expect(authnullChooseBackendLogin(E, false, false) == L::PolicyRole, "no restricted role for this policy: policy role");
+
 	if (failures) {
 		std::fprintf(stderr, "%d failure(s)\n", failures);
 		return 1;

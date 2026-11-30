@@ -2380,6 +2380,26 @@ bool MySQL_Protocol::process_pkt_handshake_response(unsigned char *pkt, unsigned
     memcpy(&hdr, pkt, sizeof(mysql_hdr));
     pkt += sizeof(mysql_hdr);
 
+    // A reply to an auth switch (the client's password in the requested method) is not a handshake
+    // response: it carries no username, token or capabilities, so it goes straight to PPHR_1, before
+    // PPHR_2 and the token split read it as one -- as upstream ProxySQL orders it. The split below sees
+    // only the first packet; a service login's clear-text secret is never parsed as a username.
+    if (hdr.pkt_id == 0 && *pkt == 2) {
+        ret = false;
+        proxy_debug(PROXY_DEBUG_MYSQL_AUTH, 5, "Session=%p , DS=%p , user='%s' . Client is disconnecting\n",
+                    (*myds), (*myds)->sess, vars1.user);
+        goto __exit_process_pkt_handshake_response;
+    }
+
+    if ((*myds)->myconn->userinfo->username) { // authentication already started.
+        int rc = PPHR_1(pkt, len, ret, vars1);
+        if (rc == 1)
+            goto __exit_process_pkt_handshake_response;
+        if (rc == 2)
+            goto __do_auth;
+        assert(0);
+    }
+
     bool_rc = PPHR_2(pkt, len, ret, vars1);
     if (bool_rc == false)
         goto __exit_process_pkt_handshake_response;
@@ -2421,25 +2441,25 @@ bool MySQL_Protocol::process_pkt_handshake_response(unsigned char *pkt, unsigned
         syslog(LOG_DEBUG, "[DEBUG] Updated user: %s Token: %s", clean_user.c_str(), authnullTokenHint(extra_data).c_str());
     }
 
-    if (hdr.pkt_id == 0 && *pkt == 2) {
-        ret = false;
-        proxy_debug(PROXY_DEBUG_MYSQL_AUTH, 5, "Session=%p , DS=%p , user='%s' . Client is disconnecting\n",
-                    (*myds), (*myds)->sess, vars1.user);
-        goto __exit_process_pkt_handshake_response;
-    }
-
-    if ((*myds)->myconn->userinfo->username) { // authentication already started.
-        int rc = PPHR_1(pkt, len, ret, vars1);
-        if (rc == 1)
-            goto __exit_process_pkt_handshake_response;
-        if (rc == 2)
-            goto __do_auth;
-        assert(0);
-    }
 
     PPHR_3(vars1); // Detect plugin id
     proxy_debug(PROXY_DEBUG_MYSQL_AUTH, 5, "Session=%p , DS=%p , user='%s' , auth_plugin_id=%d\n",
                 (*myds), (*myds)->sess, vars1.user, auth_plugin_id);
+
+	// A service-account login ("<role>,svc:<account>") is checked by authn-service against the
+	// account's secret, which MySQL's hashed methods never carry: ask for it in clear text first
+	// (authnull_auth.h). The reply comes back through PPHR_1 like any auth switch.
+	if (authnullServiceNeedsClearPassword(session_type == PROXYSQL_SESSION_MYSQL, (*myds)->sess->authnull_mfa_token,
+			auth_plugin_id == AUTH_MYSQL_CLEAR_PASSWORD, (*myds)->switching_auth_stage)) {
+		(*myds)->switching_auth_type = AUTH_MYSQL_CLEAR_PASSWORD;
+		(*myds)->switching_auth_stage = 1;
+		(*myds)->auth_in_progress = 1;
+		generate_pkt_auth_switch_request(true, NULL, NULL);
+		(*myds)->myconn->userinfo->set((char *)vars1.user, NULL, vars1.db, NULL);
+		ret = false;
+		proxy_debug(PROXY_DEBUG_MYSQL_AUTH, 5, "Session=%p , DS=%p , user='%s' . Service account: switching to mysql_clear_password\n", (*myds), (*myds)->sess, vars1.user);
+		goto __exit_process_pkt_handshake_response;
+	}
 
 
 	if (sent_auth_plugin_id == AUTH_MYSQL_NATIVE_PASSWORD) {
@@ -2563,6 +2583,14 @@ __do_auth:
 			proxy_debug(PROXY_DEBUG_MYSQL_AUTH, 5, "Session=%p , DS=%p , username='%s' . AuthNull token login; MFA decides\n", (*myds), (*myds)->sess, vars1.user);
 			ret = true;
 		}
+	}
+
+	// A service login's secret goes to authn-service with the login (MySQL_Session.cpp): only a
+	// clear-text password, never a salted hash (authnull_auth.h).
+	if (ret && (*myds)->sess->session_type == PROXYSQL_SESSION_MYSQL) {
+		std::string secret = authnullServiceSecretFromClient((*myds)->sess->authnull_mfa_token,
+			auth_plugin_id == AUTH_MYSQL_CLEAR_PASSWORD, vars1.pass, vars1.pass_len);
+		if (!secret.empty()) (*myds)->sess->authnull_service_secret = std::move(secret);
 	}
 
 	if (

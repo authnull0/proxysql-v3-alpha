@@ -52,6 +52,28 @@ int main() {
 	expect(authnullTokenLoginAccepted(false, true, true, true, true), false, "an auth switch in progress");
 	expect(authnullTokenLoginAccepted(true, true, true, true, true), true, "a verified password stays verified");
 
+	// A MySQL service-account login ("<role>,svc:<account>") proves itself with the account's secret.
+	// MySQL's usual methods send a salted hash of the password, so the secret could never reach
+	// authn-service: the client is switched to mysql_clear_password, once, at the start.
+	expect(authnullServiceNeedsClearPassword(true, "svc:etl", false, 0), true, "service login, hashed method: switch");
+	expect(authnullServiceNeedsClearPassword(true, "svc:etl", true, 0), false, "already clear-password");
+	expect(authnullServiceNeedsClearPassword(true, "svc:etl", false, 2), false, "an auth switch already under way");
+	expect(authnullServiceNeedsClearPassword(true, "1b4e28ba-2fa1-11d2-883f-0016d3cca427", false, 0), false, "a person's token");
+	expect(authnullServiceNeedsClearPassword(true, "svc:", false, 0), false, "svc: with no account");
+	expect(authnullServiceNeedsClearPassword(true, "SVC:etl", false, 0), false, "prefix is lower case, as authn-service reads it");
+	expect(authnullServiceNeedsClearPassword(false, "svc:etl", false, 0), false, "admin/stats session");
+
+	// What is forwarded as the secret: only a clear-text password, only for a service login. A salted
+	// hash is not the secret and must never be sent as one.
+	{
+		const unsigned char pw[] = "dsa_s3cret";
+		expect(authnullServiceSecretFromClient("svc:etl", true, pw, 10) == "dsa_s3cret", true, "clear-password secret kept");
+		expect(authnullServiceSecretFromClient("svc:etl", false, pw, 10).empty(), true, "hashed reply never forwarded");
+		expect(authnullServiceSecretFromClient("tok-1", true, pw, 10).empty(), true, "a person's login carries no secret");
+		expect(authnullServiceSecretFromClient("svc:etl", true, nullptr, 0).empty(), true, "no password");
+		expect(authnullServiceSecretFromClient("svc:etl", true, pw, 0).empty(), true, "empty password");
+	}
+
 	if (failures) {
 		std::fprintf(stderr, "%d failure(s)\n", failures);
 		return 1;

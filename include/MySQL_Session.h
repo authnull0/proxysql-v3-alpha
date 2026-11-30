@@ -285,6 +285,8 @@ class MySQL_Session: public Base_Session<MySQL_Session, MySQL_Data_Stream, MySQL
 	// (authnull_mfa_call.h); whether the handshake is being resumed with its answer; and why
 	// authn-service refused, for the client's error (authnull_refusal.h).
 	std::string authnull_mfa_token;
+	// A service account's secret ("<role>,svc:<account>" logins), sent with the login and wiped after.
+	std::string authnull_service_secret;
 	std::shared_ptr<AuthnullMfaCall> authnull_mfa_call;
 	bool authnull_mfa_resume = false;
 	std::string authnull_refusal;
