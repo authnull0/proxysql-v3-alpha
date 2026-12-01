@@ -1,4 +1,6 @@
 #include "authnull_auth.h"
+// Service logins only over TLS (MySQL_Session.cpp).
+extern bool authnull_service_require_tls;
 #include "../deps/json/json.hpp"
 #include "authnull_log.h"
 using json = nlohmann::json;
@@ -2449,8 +2451,11 @@ bool MySQL_Protocol::process_pkt_handshake_response(unsigned char *pkt, unsigned
 	// A service-account login ("<role>,svc:<account>") is checked by authn-service against the
 	// account's secret, which MySQL's hashed methods never carry: ask for it in clear text first
 	// (authnull_auth.h). The reply comes back through PPHR_1 like any auth switch.
+	// Not without TLS: the secret would cross the network in clear (authnullServiceNeedsTLS). The
+	// session refuses such a login with the reason, and never sees the password.
 	if (authnullServiceNeedsClearPassword(session_type == PROXYSQL_SESSION_MYSQL, (*myds)->sess->authnull_mfa_token,
-			auth_plugin_id == AUTH_MYSQL_CLEAR_PASSWORD, (*myds)->switching_auth_stage)) {
+			auth_plugin_id == AUTH_MYSQL_CLEAR_PASSWORD, (*myds)->switching_auth_stage) &&
+		!authnullServiceNeedsTLS((*myds)->sess->authnull_mfa_token, (*myds)->encrypted, authnull_service_require_tls)) {
 		(*myds)->switching_auth_type = AUTH_MYSQL_CLEAR_PASSWORD;
 		(*myds)->switching_auth_stage = 1;
 		(*myds)->auth_in_progress = 1;

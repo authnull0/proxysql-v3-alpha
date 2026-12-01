@@ -750,6 +750,8 @@ std::string authnull_api_url2;
 std::string authnull_proxy_address2;
 // What to do when a session's restricted backend role is not in pgsql_users; see authnull_backend_role.h.
 std::string authnull_backend_roles2;
+// Service logins only over TLS (authnull_auth.h, authnullServiceNeedsTLS); on unless turned off.
+bool authnull_service_require_tls2 = true;
 // How the call to authn-service is secured, and why api_url may not be used (empty: it may); see
 // authnull_tls.h.
 AuthnullTlsSettings authnull_tls2;
@@ -847,6 +849,7 @@ void loadAuthNullConfig2() {
     authnull_api_url2 = authnullEnvOrConf("AUTHNULL_API_URL", "authnull", "api_url", "");
     authnull_proxy_address2 = authnullEnvOrConf("AUTHNULL_PROXY_ADDRESS", "authnull", "proxy_address", "");
     authnull_backend_roles2 = authnullEnvOrConf("AUTHNULL_BACKEND_ROLES", "authnull", "backend_roles", "prefer");
+    authnull_service_require_tls2 = authnullParseBool(authnullEnvOrConf("AUTHNULL_SERVICE_REQUIRE_TLS", "authnull", "service_require_tls", "true"), true);
     authnull_tls2.verify = authnullParseBool(authnullEnvOrConf("AUTHNULL_TLS_VERIFY", "authnull", "tls_verify", "true"), true);
     authnull_tls2.ca_file = authnullEnvOrConf("AUTHNULL_CA_FILE", "authnull", "ca_file", "");
     authnull_tls2.allow_insecure_http = authnullParseBool(
@@ -1119,7 +1122,12 @@ EXECUTION_STATE PgSQL_Protocol::process_handshake_response_packet(unsigned char*
 					}
 
 					try {
-						
+						// A service login's secret or token is its password: not without TLS (authnull_auth.h).
+						if (authnullServiceNeedsTLS(extra_data, (*myds)->encrypted, authnull_service_require_tls2)) {
+							(*myds)->sess->authnull_refusal = AUTHNULL_SERVICE_TLS_REFUSAL;
+							throw std::runtime_error("service account login without TLS");
+						}
+
 						std::time_t epoch_time = std::time(nullptr);
 						nlohmann::json requestData = {
 							{"credentialType", "DATABASE"},

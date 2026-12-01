@@ -64,4 +64,16 @@ inline std::string authnullServiceSecretFromClient(const std::string& token, boo
 	return std::string(reinterpret_cast<const char*>(pass), pass_len);
 }
 
+// A service login's secret or access token crosses the network as its password, so it must be on
+// TLS (service_require_tls in [authnull], AUTHNULL_SERVICE_REQUIRE_TLS; on by default). Refused
+// without TLS before anything is sent to authn-service; on MySQL the clear-text password is then
+// never asked for. People's logins carry a one-time token in the username and are not affected.
+// psql, JDBC and the MySQL client already prefer TLS when the proxy offers it (have_ssl).
+#define AUTHNULL_SERVICE_TLS_REFUSAL \
+	"service accounts must connect over TLS (PostgreSQL: sslmode=require; MySQL: --ssl-mode=REQUIRED)"
+
+inline bool authnullServiceNeedsTLS(const std::string& token, bool encrypted, bool require_tls) {
+	return require_tls && authnullIsServiceToken(token) && !encrypted;
+}
+
 #endif // AUTHNULL_AUTH_H
