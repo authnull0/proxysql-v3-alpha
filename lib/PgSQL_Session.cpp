@@ -1055,10 +1055,17 @@ bool PgSQL_Session::handler_special_queries(PtrSize_t* pkt) {
 		}
 	}
 	// Unsupported Features:
-	// COPY
+	// COPY -- refused here, before the policy check, since the proxy cannot carry it. A policy that
+	// blocks COPY is still named, as for any blocked statement (authnullCopyRefusal).
 	if (pkt->size > (5 + 5) && strncasecmp((char*)"COPY ", (char*)pkt->ptr + 5, 5) == 0) {
+		const std::string copy_sql((char*)pkt->ptr + 5, strnlen((char*)pkt->ptr + 5, pkt->size - 5));
+		const std::string copy_refusal = authnullCopyRefusal(authnull_policy, copy_sql);
+		const bool copy_blocked = copy_refusal.rfind("Access denied", 0) == 0;
+		authnull_refused = true;
+		authnull_query_error = copy_refusal;
 		client_myds->DSS = STATE_QUERY_SENT_NET;
-		client_myds->myprot.generate_error_packet(true, true, "Feature not supported", PGSQL_ERROR_CODES::ERRCODE_FEATURE_NOT_SUPPORTED,
+		client_myds->myprot.generate_error_packet(true, true, copy_refusal.c_str(),
+			copy_blocked ? PGSQL_ERROR_CODES::ERRCODE_INSUFFICIENT_PRIVILEGE : PGSQL_ERROR_CODES::ERRCODE_FEATURE_NOT_SUPPORTED,
 			false, true);
 		//client_myds->DSS = STATE_SLEEP;
 		//status = WAITING_CLIENT_DATA;
