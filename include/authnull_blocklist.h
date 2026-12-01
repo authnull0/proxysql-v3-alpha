@@ -321,6 +321,15 @@ inline std::string authnullBlockedMessage(const std::string& rule) {
 	return "Access denied: blocked by policy (" + rule + ")";
 }
 
+// authnullCopyRefusal is what a PostgreSQL client is told for COPY, which ProxySQL refuses before
+// any policy check because it cannot carry the COPY protocol (PgSQL_Session::handler_special_queries).
+// A policy that blocks it is named, as for any blocked statement; otherwise the proxy says it cannot.
+inline std::string authnullCopyRefusal(const AuthnullStatementPolicy& p, const std::string& sql) {
+	const std::string rule = authnullBlockedRule(p, sql, AuthnullDialect::Postgres);
+	if (!rule.empty()) return authnullBlockedMessage(rule);
+	return "COPY is not supported through the AuthNull proxy; use SELECT or INSERT";
+}
+
 // authnullCappedTag: a Postgres CommandComplete tag once the row cap held its result set to rows:
 // "SELECT 10" -> "SELECT 3", "FETCH 10" -> "FETCH 3". Any other tag is the server's (an UPDATE ...
 // RETURNING still updated what it says).

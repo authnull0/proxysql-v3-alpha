@@ -179,6 +179,16 @@ int main() {
 	st.capped = true;
 	expect(authnullRecordLine(st).find("\"capped\":true") != std::string::npos, "capped: " + authnullRecordLine(st));
 
+	// --- COPY on PostgreSQL: the proxy cannot carry it, but a policy that blocks it says so ---
+	const AuthnullStatementPolicy copyBlocked = policy({"COPY"}, {});
+	expect(authnullCopyRefusal(copyBlocked, "COPY orders TO STDOUT") == "Access denied: blocked by policy (COPY)",
+		"COPY blocked by the policy: " + authnullCopyRefusal(copyBlocked, "COPY orders TO STDOUT"));
+	expect(authnullCopyRefusal(policy({}, {"copy *"}), "copy orders to stdout") == "Access denied: blocked by policy (pattern copy *)",
+		"COPY blocked by a pattern: " + authnullCopyRefusal(policy({}, {"copy *"}), "copy orders to stdout"));
+	expect(authnullCopyRefusal(policy({}, {}), "COPY orders TO STDOUT") ==
+		"COPY is not supported through the AuthNull proxy; use SELECT or INSERT",
+		"COPY not blocked: " + authnullCopyRefusal(policy({}, {}), "COPY orders TO STDOUT"));
+
 	if (failures) {
 		std::fprintf(stderr, "%d failure(s)\n", failures);
 		return 1;
