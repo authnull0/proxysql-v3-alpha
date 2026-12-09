@@ -113,6 +113,19 @@ int main() {
 	st.allowed = false; st.error = "Access denied: Query not permitted for this user";
 	j = nlohmann::json::parse(authnullRecordLine(st));
 	expect(j["allowed"] == false && j["error"] == "Access denied: Query not permitted for this user", "a refused statement");
+	expect(!j.contains("recorded"), "a recorded session's line says nothing more");
+
+	// --- a refused statement is spooled even when the session is not recorded ---
+	// authnull-service turns every refused statement into an Access Logs row and a SIEM event; the
+	// line of an unrecorded session says "recorded": false, so it is audited and never kept as a recording.
+	expect(!authnullSpoolStatement(false, false), "unrecorded, allowed: nothing spooled");
+	expect(authnullSpoolStatement(false, true), "unrecorded, refused: spooled for the audit");
+	expect(authnullSpoolStatement(true, false) && authnullSpoolStatement(true, true), "recorded: every statement");
+	st.recorded = false; st.statement = "select name from employees"; st.error = "Access denied: blocked by policy (pattern *employees*)";
+	j = nlohmann::json::parse(authnullRecordLine(st));
+	expect(j["recorded"] == false && j["allowed"] == false && j["error"] == "Access denied: blocked by policy (pattern *employees*)" &&
+		j["stmt"] == "select name from employees", "an unrecorded session's refused statement");
+	st.recorded = true;
 
 	// --- the policy opts in: credentialSubject.session.record ---
 	expect(authnullRecordFromJSON(nlohmann::json::parse(R"({"session":{"record":true}})")), "record: true");
