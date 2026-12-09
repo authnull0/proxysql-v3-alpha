@@ -8081,6 +8081,7 @@ void MySQL_Session::authnullRecordQuery() {
 	st.hostgroup = current_hostgroup >= 0 ? current_hostgroup : default_hostgroup;
 	st.engine = "mysql";
 	st.allowed = !authnull_refused;
+	st.recorded = authnull_record;
 	st.rows = CurrentQuery.rows_sent;
 	if (CurrentQuery.have_affected_rows) st.affected = CurrentQuery.affected_rows;
 	st.error = authnull_query_error;
@@ -8094,7 +8095,7 @@ void MySQL_Session::LogQuery(MySQL_Data_Stream *myds) {
 	// we need to access statistics before calling CurrentQuery.end()
 	// so we track the time here
 	CurrentQuery.end_time=thread->curtime;
-	if (authnull_record) {
+	if (authnullSpoolStatement(authnull_record, authnull_refused)) {
 		authnullRecordQuery();
 	}
 	authnull_refused = false;

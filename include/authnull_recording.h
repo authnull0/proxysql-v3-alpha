@@ -4,7 +4,8 @@
 // Database session recording (authnull-service docs/DB-SESSION-RECORDING.md).
 //
 // A session whose policy says actions.session.record (credentialSubject.session.record, from
-// authn-service) has every statement written here: its text with secrets masked, whether ProxySQL
+// authn-service) has every statement written here, and any session its refused statements, marked
+// "recorded": false, for the audit (authnullSpoolStatement): its text with secrets masked, whether ProxySQL
 // let it through, rows sent and affected, duration, and the error if any -- never result data. The
 // lines go to a local spool, one file per 5-second bucket in a private directory, which the
 // database agent ships to the backend and deletes; it takes only buckets that have closed.
@@ -226,7 +227,16 @@ struct AuthnullRecordedStatement {
 	unsigned long long affected = 0;
 	std::string error;
 	bool capped = false;         // the policy's row cap cut a result set short (authnull_blocklist.h)
+	bool recorded = true;        // false: an unrecorded session's refused statement, spooled for the audit only
 };
+
+// authnullSpoolStatement: whether the statement now ending goes to the spool. A recorded session's
+// every statement does; any session's refused one does too -- blocked command or pattern, a
+// privilege the policy does not grant, a masked column -- because authnull-service audits every
+// refusal (an Access Logs row and a SIEM event), recorded or not.
+inline bool authnullSpoolStatement(bool record, bool refused) {
+	return record || refused;
+}
 
 // authnullRecordLine is the statement as one JSON line (no newline).
 inline std::string authnullRecordLine(const AuthnullRecordedStatement& s) {
@@ -237,6 +247,7 @@ inline std::string authnullRecordLine(const AuthnullRecordedStatement& s) {
 	};
 	if (!s.error.empty()) j["error"] = s.error.size() > 500 ? s.error.substr(0, 500) : s.error;
 	if (s.capped) j["capped"] = true;
+	if (!s.recorded) j["recorded"] = false;
 	return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
