@@ -170,6 +170,16 @@ int main() {
 		authnullAddServiceSecret(plain, "svc:etl", nullptr);
 		authnullAddServiceSecret(plain, "SVC:etl", "pw");
 		expect(!plain.contains("serviceSecret"), "no serviceSecret for a plain token or an empty password");
+		// A desktop session's key goes as desktopKey, never as serviceSecret.
+		nlohmann::json dsk = {{"token", "dsk:k3f9x2ab7q"}};
+		authnullAddServiceSecret(dsk, "dsk:k3f9x2ab7q", "dk_s3cret");
+		expect(dsk.value("desktopKey", "") == "dk_s3cret" && !dsk.contains("serviceSecret"), "dsk: token adds desktopKey");
+		authnullAddServiceSecret(plain, "dsk:k3f9x2ab7q", "");
+		authnullAddServiceSecret(plain, "dsk:", "pw");
+		authnullAddServiceSecret(plain, "svc:etl", "pw");
+		expect(!plain.contains("desktopKey"), "no desktopKey for an empty key, no handle, or a service login");
+		std::string body = authnullLoginRequest("mysql", 2, 1, "app_rw", "10.0.0.9", "10.0.0.6", "erp", "dsk:k3f9x2ab7q", 7, 0, "dk_s3cret");
+		expect(nlohmann::json::parse(body).value("desktopKey", "") == "dk_s3cret", "the MySQL login request carries desktopKey");
 	}
 
 	// --- the recording marks a capped statement ---

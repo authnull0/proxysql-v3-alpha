@@ -18,13 +18,18 @@
 #include <vector>
 
 #include "../deps/json/json.hpp"
+#include "authnull_auth.h"
 #include "authnull_blocklist.h"
 
 // authnullAddServiceSecret: a service-account login ("<db role>,svc:<account>") proves itself with
 // the account's secret, which the client sends as its cleartext password; it goes to authn-service
 // as serviceSecret. Like the token, it is a credential: the request body is never logged.
+// A desktop tool's login ("<db role>,dsk:<handle>") sends the person's desktop session key the same
+// way; it goes as desktopKey (authnull_auth.h, authnullIsDesktopToken).
 inline void authnullAddServiceSecret(nlohmann::json& req, const std::string& token, const char* password) {
-	if (token.compare(0, 4, "svc:") == 0 && password != nullptr && *password != '\0') req["serviceSecret"] = password;
+	if (password == nullptr || *password == '\0') return;
+	if (authnullIsServiceToken(token)) req["serviceSecret"] = password;
+	else if (authnullIsDesktopToken(token)) req["desktopKey"] = password;
 }
 
 // authnullLoginRequest is the request body. token is the connection token the client sent

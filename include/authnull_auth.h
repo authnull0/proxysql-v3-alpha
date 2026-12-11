@@ -50,30 +50,44 @@ inline bool authnullIsServiceToken(const std::string& token) {
 	return token.size() > 4 && token.compare(0, 4, "svc:") == 0;
 }
 
+// A desktop tool's login (pgAdmin, DBeaver: "<db role>,dsk:<handle>") carries the person's desktop
+// session key as its password, the same for the whole session so the tool can keep it saved
+// (authn-service utils/desktop_session.go). The key is a credential like a service secret: switched
+// to clear text on MySQL, forwarded as desktopKey, and only over TLS.
+inline bool authnullIsDesktopToken(const std::string& token) {
+	return token.size() > 4 && token.compare(0, 4, "dsk:") == 0;
+}
+
+// authnullTokenTakesPassword: the login's password is a credential authn-service checks.
+inline bool authnullTokenTakesPassword(const std::string& token) {
+	return authnullIsServiceToken(token) || authnullIsDesktopToken(token);
+}
+
 // authnullServiceNeedsClearPassword: switch this login to mysql_clear_password now.
 inline bool authnullServiceNeedsClearPassword(bool client_session, const std::string& token,
 		bool already_clear_password, int switching_auth_stage) {
-	return client_session && authnullIsServiceToken(token) && !already_clear_password && switching_auth_stage == 0;
+	return client_session && authnullTokenTakesPassword(token) && !already_clear_password && switching_auth_stage == 0;
 }
 
 // authnullServiceSecretFromClient: the secret to forward, from the client's password -- only a
-// clear-text one, only for a service login; empty otherwise. A salted hash is never a secret.
+// clear-text one, only for a service or desktop login; empty otherwise. A salted hash is never a secret.
 inline std::string authnullServiceSecretFromClient(const std::string& token, bool clear_password,
 		const unsigned char* pass, size_t pass_len) {
-	if (!authnullIsServiceToken(token) || !clear_password || pass == nullptr || pass_len == 0) return "";
+	if (!authnullTokenTakesPassword(token) || !clear_password || pass == nullptr || pass_len == 0) return "";
 	return std::string(reinterpret_cast<const char*>(pass), pass_len);
 }
 
-// A service login's secret or access token crosses the network as its password, so it must be on
+// A service login's secret or access token, and a desktop session's key, cross the network as the
+// password, so such a login must be on
 // TLS (service_require_tls in [authnull], AUTHNULL_SERVICE_REQUIRE_TLS; on by default). Refused
 // without TLS before anything is sent to authn-service; on MySQL the clear-text password is then
 // never asked for. People's logins carry a one-time token in the username and are not affected.
 // psql, JDBC and the MySQL client already prefer TLS when the proxy offers it (have_ssl).
 #define AUTHNULL_SERVICE_TLS_REFUSAL \
-	"service accounts must connect over TLS (PostgreSQL: sslmode=require; MySQL: --ssl-mode=REQUIRED)"
+	"service accounts and desktop sessions must connect over TLS (PostgreSQL: sslmode=require; MySQL: --ssl-mode=REQUIRED)"
 
 inline bool authnullServiceNeedsTLS(const std::string& token, bool encrypted, bool require_tls) {
-	return require_tls && authnullIsServiceToken(token) && !encrypted;
+	return require_tls && authnullTokenTakesPassword(token) && !encrypted;
 }
 
 #endif // AUTHNULL_AUTH_H

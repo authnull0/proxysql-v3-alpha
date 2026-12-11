@@ -85,6 +85,25 @@ int main() {
 	expect(authnullServiceNeedsTLS("svc:", false, true), false, "svc: naming no account is not a service login");
 	expect(std::string(AUTHNULL_SERVICE_TLS_REFUSAL).find("TLS") != std::string::npos, true, "the refusal says TLS");
 
+	// A desktop tool (pgAdmin, DBeaver) logs in as "<role>,dsk:<handle>" with the person's desktop
+	// session key as its password, the same for the whole session so the tool can keep it saved
+	// (authn-service utils/desktop_session.go). The key is a credential like a service secret: asked
+	// for in clear text on MySQL, forwarded, and only over TLS.
+	expect(authnullIsDesktopToken("dsk:k3f9x2ab7q"), true, "desktop token");
+	expect(authnullIsDesktopToken("dsk:"), false, "dsk: with no handle");
+	expect(authnullIsDesktopToken("svc:etl"), false, "a service token is not a desktop token");
+	expect(authnullIsDesktopToken("1b4e28ba-2fa1-11d2-883f-0016d3cca427&&pgAdmin"), false, "an old pgAdmin token");
+	expect(authnullServiceNeedsClearPassword(true, "dsk:k3f9x2ab7q", false, 0), true, "desktop login, hashed method: switch");
+	expect(authnullServiceNeedsClearPassword(true, "dsk:k3f9x2ab7q", true, 0), false, "desktop login already clear-password");
+	{
+		const unsigned char key[] = "dk_s3cret";
+		expect(authnullServiceSecretFromClient("dsk:k3f9x2ab7q", true, key, 9) == "dk_s3cret", true, "desktop key kept");
+		expect(authnullServiceSecretFromClient("dsk:k3f9x2ab7q", false, key, 9).empty(), true, "desktop: hashed reply never forwarded");
+	}
+	expect(authnullServiceNeedsTLS("dsk:k3f9x2ab7q", false, true), true, "desktop login, no TLS: refused");
+	expect(authnullServiceNeedsTLS("dsk:k3f9x2ab7q", true, true), false, "desktop login over TLS");
+	expect(std::string(AUTHNULL_SERVICE_TLS_REFUSAL).find("desktop") != std::string::npos, true, "the refusal names desktop sessions");
+
 	if (failures) {
 		std::fprintf(stderr, "%d failure(s)\n", failures);
 		return 1;
